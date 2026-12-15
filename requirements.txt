@@ -1,0 +1,6 @@
+torch==2.5.1
+# pinned: model.py relies on the legacy tuple KV-cache format (GPT-2 has no Cache class in 4.46)
+transformers==4.46.3
+numpy==2.5.4
+psutil==7.2.2
+matplotlib==3.11.2
