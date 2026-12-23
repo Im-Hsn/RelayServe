@@ -1,4 +1,4 @@
-"""Charts for the report/slides from results/results.csv -> results/*.png.  Usage: python plot.py
+"""Charts for the report/slides from results/results.csv -> results/*.png.  Usage: python benchmarks/plot.py
 
 Side road, last stop: runs after benchmark.py. One block per chart, each reads its experiment's rows from the CSV:
   e1_load.png (E1), e2_scalability.png (E2 vs E3 baseline), e4_handoff.png (E4), e5_failover.png (E5/E6)."""
@@ -8,12 +8,13 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
 C = ['#2a78d6', '#eb6834', '#1baf7a']                  # validated categorical slots 1-3 (colour-blind safe)
 plt.rcParams.update({'figure.facecolor': '#fcfcfb', 'axes.facecolor': '#fcfcfb', 'axes.edgecolor': '#c3c2b7',
                      'axes.labelcolor': '#52514e', 'xtick.color': '#52514e', 'ytick.color': '#52514e', 'text.color': '#0b0b0b',
                      'axes.grid': True, 'grid.color': '#e8e7e2', 'grid.linewidth': 0.8, 'axes.spines.top': False,
                      'axes.spines.right': False, 'font.size': 11, 'axes.axisbelow': True})
-with open(os.path.join(HERE, 'results', 'results.csv')) as f:
+with open(os.path.join(REPO_ROOT, 'results', 'results.csv')) as f:
     rows = list(csv.DictReader(f))
 pick = lambda exp, **kw: [r for r in rows if r['exp'] == exp and all(r.get(k) == str(v) for k, v in kw.items())]
 
@@ -29,7 +30,7 @@ def bars(ax, groups, series, value, labels):
 
 def save(fig, name, title):
     fig.suptitle(title, x=0.02, ha='left', fontsize=13, fontweight='bold')
-    fig.tight_layout(rect=(0, 0.08 if fig.legends else 0, 1, 1)); fig.savefig(os.path.join(HERE, 'results', name), dpi=160); plt.close(fig)
+    fig.tight_layout(rect=(0, 0.08 if fig.legends else 0, 1, 1)); fig.savefig(os.path.join(REPO_ROOT, 'results', name), dpi=160); plt.close(fig)
     print('wrote results/' + name)
 
 # E1: latency under load (two separate panels, one y-axis each)

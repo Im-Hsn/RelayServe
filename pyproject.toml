@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "relayserve"
+version = "0.1.0"
+description = "Disaggregated LLM inference with replicated KV-cache failover."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+dependencies = [
+    "torch==2.5.1",
+    "transformers==4.46.3",
+    "numpy==2.5.4",
+    "psutil==7.2.2",
+    "matplotlib==3.11.2",
+]
+
+[tool.setuptools.packages.find]
+include = ["relayserve*"]

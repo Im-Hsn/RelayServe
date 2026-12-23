@@ -143,7 +143,7 @@ def connect(port, timeout=None):
     """timeout: use one on data links so a frozen peer cannot block a sender forever."""
     return Conn(socket.create_connection(('127.0.0.1', port), timeout=timeout))
 
-if __name__ == '__main__':  # self-test: python protocol.py  (round trip, 40 MB blob, two threads, corruption rejected)
+if __name__ == '__main__':  # self-test: python -m relayserve.protocol  (round trip, 40 MB blob, two threads, corruption rejected)
     srv, port = listen()
     tx = connect(port)
     rx = Conn(srv.accept()[0])

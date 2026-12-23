@@ -1,16 +1,19 @@
-"""Unit and cross-process checks for model.py + protocol.py.  Usage: python test_model.py --model gpt2|smollm --device cuda|cpu"""
+"""Unit and cross-process checks for model.py + protocol.py.  Usage: python tests/test_model.py --model gpt2|smollm --device cuda|cpu"""
 import argparse, json, os, random, statistics, subprocess, sys, time
 os.environ.setdefault('HF_HUB_OFFLINE', '1')
 os.environ.setdefault('PYTHONIOENCODING', 'utf-8')
-from protocol import T, Conn, connect, listen
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+from relayserve.protocol import T, Conn, connect, listen
 
 PROMPT = 'Explain in simple words why distributed systems need heartbeats and failover.'
 N = 64  # new tokens per answer
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 def child(port, name, device):
     """Second OS process: receive a BATON over real TCP, decode from it, and also do one mid-answer resume."""
-    from model import Model
+    from relayserve.model import Model
     m = Model(name, device)
     conn = connect(port)
     msg = conn.recv()
@@ -30,7 +33,7 @@ def stats(xs):
 
 def main(a):
     import torch
-    from model import Model
+    from relayserve.model import Model
     t = time.perf_counter(); m = Model(a.model, a.device)
     print(f'loaded {a.model} on {a.device} in {time.perf_counter() - t:.1f}s, max_ctx={m.max_ctx}')
     ids = m.encode(PROMPT)
@@ -51,7 +54,7 @@ def main(a):
     # 3. the same across two OS processes over the real protocol, including a resume at token 10
     srv, port = listen()
     srv.settimeout(300)
-    cmd = [sys.executable, __file__, '--child', str(port), '--model', a.model, '--device', a.device, '--threads', str(a.threads)]
+    cmd = [sys.executable, os.path.abspath(__file__), '--child', str(port), '--model', a.model, '--device', a.device, '--threads', str(a.threads)]
     proc = subprocess.Popen(cmd)
     try:
         conn = Conn(srv.accept()[0]); conn.sock.settimeout(300)
@@ -97,8 +100,8 @@ def main(a):
         res['vram_allocated_peak_gb'] = round(torch.cuda.max_memory_allocated() / 2**30, 2)
         res['vram_reserved_peak_gb'] = round(torch.cuda.max_memory_reserved() / 2**30, 2)
     print(json.dumps(res, indent=1))
-    os.makedirs(os.path.join(HERE, 'results'), exist_ok=True)
-    with open(os.path.join(HERE, 'results', f'model_{a.model}_{a.device}.json'), 'w') as f:
+    os.makedirs(os.path.join(REPO_ROOT, 'results'), exist_ok=True)
+    with open(os.path.join(REPO_ROOT, 'results', f'model_{a.model}_{a.device}.json'), 'w') as f:
         json.dump(res, f, indent=1)
 
 if __name__ == '__main__':

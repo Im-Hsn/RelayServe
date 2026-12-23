@@ -1,5 +1,5 @@
 """RelayServe benchmark: starts real clusters (separate OS processes) and runs the evaluation experiments.
-Usage: python benchmark.py [--model gpt2] [--device cuda|cpu] [--reps 3] [--max-new 32]   ->  results/results.csv
+Usage: python benchmarks/benchmark.py [--model gpt2] [--device cuda|cpu] [--reps 3] [--max-new 32]   ->  results/results.csv
 
 Side road of the roadmap (read after client.py's main path). This file is not part of the system; it MEASURES it.
 How it works: Cluster starts a real Coordinator + Reader + Writers as separate processes (exactly as you would by
@@ -8,9 +8,12 @@ Reading order: Cluster -> run_load -> summarize -> main (the experiments, in the
 Then plot.py turns results.csv into the charts.
 """
 import argparse, csv, itertools, os, statistics, subprocess, sys, threading, time
-from client import ask
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+from relayserve.client import ask
 ENV = dict(os.environ, HF_HUB_OFFLINE='1', PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1')
 PORTS = itertools.count(7100)  # a fresh port per cluster: no clash with a previous cluster's sockets
 
@@ -20,30 +23,30 @@ class Cluster:
     worker). Used as `with Cluster(...) as c:` so every process is killed afterwards, even on an error.
     Extra command-line flags (fault injection, --cores pinning, --net-gbps, --recovery) are passed straight through."""
     def __init__(self, writers=2, model='gpt2', device='cpu', coord_args=(), reader_args=(), writer_args=None, readers=1):
-        os.makedirs(os.path.join(HERE, 'results', 'logs'), exist_ok=True)
+        os.makedirs(os.path.join(REPO_ROOT, 'results', 'logs'), exist_ok=True)
         self.port, self.procs, self.lines = next(PORTS), {}, []
-        self.coord = self._spawn('coord', 'coordinator.py', '--port', self.port, *coord_args, pipe=True)
+        self.coord = self._spawn('coord', 'coordinator', '--port', self.port, *coord_args, pipe=True)
         threading.Thread(target=self._read_coord, daemon=True).start()
         try:
             self._wait('listening')
             common = ['--coord', self.port, '--model', model] + (['--device', device] if device else [])
             for i in range(readers):
-                self.procs[f'reader{i}'] = self._spawn(f'reader{i}', 'worker.py', '--role', 'reader', *common, *reader_args)
+                self.procs[f'reader{i}'] = self._spawn(f'reader{i}', 'worker', '--role', 'reader', *common, *reader_args)
             for i in range(writers):
                 extra = writer_args[i] if writer_args else []
-                self.procs[f'writer{i}'] = self._spawn(f'writer{i}', 'worker.py', '--role', 'writer', *common, *extra)
+                self.procs[f'writer{i}'] = self._spawn(f'writer{i}', 'worker', '--role', 'writer', *common, *extra)
             self._wait('REGISTER', count=writers + readers)
         except Exception:
             self.stop()                                # never leave orphan processes behind
             raise
 
-    def _spawn(self, name, script, *args, pipe=False):
-        cmd = [sys.executable, os.path.join(HERE, script), *map(str, args)]
-        out = subprocess.PIPE if pipe else open(os.path.join(HERE, 'results', 'logs', f'{name}.log'), 'w', encoding='utf-8')
-        return subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, env=ENV, cwd=HERE, text=pipe, encoding='utf-8' if pipe else None)
+    def _spawn(self, name, module, *args, pipe=False):
+        cmd = [sys.executable, '-m', f'relayserve.{module}', *map(str, args)]
+        out = subprocess.PIPE if pipe else open(os.path.join(REPO_ROOT, 'results', 'logs', f'{name}.log'), 'w', encoding='utf-8')
+        return subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, env=ENV, cwd=REPO_ROOT, text=pipe, encoding='utf-8' if pipe else None)
 
     def _read_coord(self):
-        with open(os.path.join(HERE, 'results', 'logs', 'coord.log'), 'w', encoding='utf-8') as f:
+        with open(os.path.join(REPO_ROOT, 'results', 'logs', 'coord.log'), 'w', encoding='utf-8') as f:
             for line in self.coord.stdout:
                 self.lines.append(line.rstrip()); f.write(line); f.flush()
 
@@ -122,10 +125,10 @@ def main(a):
       E2 scalability - 1 vs 2 Writers on separate CPU cores                         (scalability)
       E3 baseline    - the same requests in ONE process, no network                 (is distribution worth it?)
     CPU cores are pinned so each process gets its own cores and results are not distorted by competition."""
-    from model import Model, pin
+    from relayserve.model import Model, pin
     m = Model(a.model, a.device)                       # tokenizer + single-process reference answers on the same device
     dev, rows, N, R = m.device, [], a.max_new, a.reps
-    path = os.path.join(HERE, 'results', 'results.csv')
+    path = os.path.join(REPO_ROOT, 'results', 'results.csv')
     cpu = dev == 'cpu'
     RC = ['--cores', 0, 1, 2, 3]                       # reader: CPUs 0-3 (2 physical cores); coordinator/clients share them
     WC = [['--cores', *range(4, 10)], ['--cores', *range(10, 16)]]  # writers: 3 physical cores each, no overlap

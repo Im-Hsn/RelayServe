@@ -1,5 +1,5 @@
 """RelayServe coordinator: worker registry, session table, placement, token sequencing, failure detection, failover.
-Usage: python coordinator.py [--port 7000] [--recovery replicate|recompute]
+Usage: python -m relayserve.coordinator [--port 7000] [--recovery replicate|recompute]
 
 [STEP 3] - you arrive here from protocol.py. The Coordinator is the "control plane": it decides who does what but
 never runs the model and never carries the big KV cache. It holds two tables:
@@ -19,7 +19,7 @@ The one concurrency rule of this file (concurrency control):
   blocked send while holding the lock would freeze the whole Coordinator.
 """
 import argparse, itertools, math, threading, time
-from protocol import T, Conn, listen, log
+from .protocol import T, Conn, listen, log
 
 HB_TIMEOUT = 3.0               # no heartbeat for 3 s (3 missed beats) => worker is DEAD
 MONITOR_PERIOD = 0.5           # how often the failure detector checks heartbeats

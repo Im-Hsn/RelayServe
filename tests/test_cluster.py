@@ -1,7 +1,12 @@
-"""End-to-end tests on a real cluster (separate processes, real TCP).  Usage: python test_cluster.py [d|e|load|all]"""
-import re, sys, threading, time
-from benchmark import Cluster
-from client import ask
+"""End-to-end tests on a real cluster (separate processes, real TCP).  Usage: python tests/test_cluster.py [d|e|load|all]"""
+import os, re, sys, threading, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+from benchmarks.benchmark import Cluster
+from relayserve.client import ask
 
 PROMPTS = ['Explain why distributed systems need heartbeats.', 'What is a KV cache in a language model?',
            'Describe the relay race in three sentences.', 'Why do servers replicate data across machines?']
@@ -94,7 +99,7 @@ def phase_e(refs):
 
 if __name__ == '__main__':
     phase = sys.argv[1] if len(sys.argv) > 1 else 'all'
-    from model import Model
+    from relayserve.model import Model
     m = Model('gpt2', 'cpu')
     refs = {p: m.generate(m.encode(p), N) for p in PROMPTS}
     t = time.time()

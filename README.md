@@ -40,11 +40,11 @@ RelayServe separates orchestration from tensor movement across four process role
 
 ```mermaid
 flowchart LR
-    C["Client\nclient.py\nSUBMIT / TOKEN stream"] -->|"Control Plane\nTCP :7000"| CO["Coordinator\ncoordinator.py\nRegistry, State Machine,\nBlock Scheduler, Fencing"]
-    CO -->|"ASSIGN\n(primary & backup ports)"| R["Reader (Prefill)\nworker.py --role reader\nModel.prefill()"]
+    C["Client\nrelayserve/client.py\nSUBMIT / TOKEN stream"] -->|"Control Plane\nTCP :7000"| CO["Coordinator\nrelayserve/coordinator.py\nRegistry, State Machine,\nBlock Scheduler, Fencing"]
+    CO -->|"ASSIGN\n(primary & backup ports)"| R["Reader (Prefill)\nrelayserve/worker.py --role reader\nModel.prefill()"]
     R -->|"PREFILL_DONE (t0)\nControl Plane"| CO
-    R ==>|"BATON (KV Cache Blob)\nDirect Data Plane\nTCP ephemeral port"| WP["Primary Writer\nworker.py --role writer\nModel.forward() decode"]
-    R ==>|"BATON (Prompt KV Copy)\nDirect Data Plane\nTCP ephemeral port"| WB["Backup Writer\nworker.py --role writer\nself.store[sid]"]
+    R ==>|"BATON (KV Cache Blob)\nDirect Data Plane\nTCP ephemeral port"| WP["Primary Writer\nrelayserve/worker.py --role writer\nModel.forward() decode"]
+    R ==>|"BATON (Prompt KV Copy)\nDirect Data Plane\nTCP ephemeral port"| WB["Backup Writer\nrelayserve/worker.py --role writer\nself.store[sid]"]
     WP -->|"BATON_ACK / TOKEN / DONE\n+ HEARTBEAT (1s)"| CO
     WB -->|"BATON_ACK\n+ HEARTBEAT (1s)"| CO
 ```
@@ -53,11 +53,11 @@ flowchart LR
 
 | Component | Module | Plane | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **Coordinator** | [`coordinator.py`](coordinator.py) | Control | Manages worker registry, session state machine (`QUEUED -> PREFILLING -> STREAMING -> COMPLETED \| FAILED`), 16-token KV-block admission control, placement, heartbeat monitoring, epoch fencing, and single-sequencer token delivery. Never loads the model or handles KV blobs. |
-| **Reader** | [`worker.py`](worker.py) | Control & Data | Registered with `--role reader`. Tokenizes prompts, runs `Model.prefill()`, immediately emits `PREFILL_DONE` with `t0`, and transfers the stacked `float32` KV cache (`BATON`) directly to primary and backup Writers. |
-| **Writer** | [`worker.py`](worker.py) | Control & Data | Registered with `--role writer`. Listens on a dedicated ephemeral TCP port (`serve_batons`) for incoming `BATON` frames. Primary Writers decode one token per active session per round (`step_all()`); backup Writers hold raw KV bytes in `self.store` until session completion or failover. |
-| **Model Engine** | [`model.py`](model.py) | Compute | Wraps Hugging Face `transformers` (`gpt2`, `HuggingFaceTB/SmolLM2-135M-Instruct`, or custom HF IDs) with deterministic FP32 execution, legacy tuple / `DynamicCache` bridging, CPU pinning (`pin()`), and KV serialization (`cache_to_array()` / `bytes_to_cache()`). |
-| **Client** | [`client.py`](client.py) | Control | Submits prompts (`SUBMIT`), reassembles streamed `TOKEN` frames by `index` (handling `DONE` overtaking the final token), measures TTFT / total latency / max inter-token gap, and optionally runs `--verify` against a local single-process baseline. |
+| **Coordinator** | [`relayserve/coordinator.py`](relayserve/coordinator.py) | Control | Manages worker registry, session state machine (`QUEUED -> PREFILLING -> STREAMING -> COMPLETED \| FAILED`), 16-token KV-block admission control, placement, heartbeat monitoring, epoch fencing, and single-sequencer token delivery. Never loads the model or handles KV blobs. |
+| **Reader** | [`relayserve/worker.py`](relayserve/worker.py) | Control & Data | Registered with `--role reader`. Tokenizes prompts, runs `Model.prefill()`, immediately emits `PREFILL_DONE` with `t0`, and transfers the stacked `float32` KV cache (`BATON`) directly to primary and backup Writers. |
+| **Writer** | [`relayserve/worker.py`](relayserve/worker.py) | Control & Data | Registered with `--role writer`. Listens on a dedicated ephemeral TCP port (`serve_batons`) for incoming `BATON` frames. Primary Writers decode one token per active session per round (`step_all()`); backup Writers hold raw KV bytes in `self.store` until session completion or failover. |
+| **Model Engine** | [`relayserve/model.py`](relayserve/model.py) | Compute | Wraps Hugging Face `transformers` (`gpt2`, `HuggingFaceTB/SmolLM2-135M-Instruct`, or custom HF IDs) with deterministic FP32 execution, legacy tuple / `DynamicCache` bridging, CPU pinning (`pin()`), and KV serialization (`cache_to_array()` / `bytes_to_cache()`). |
+| **Client** | [`relayserve/client.py`](relayserve/client.py) | Control | Submits prompts (`SUBMIT`), reassembles streamed `TOKEN` frames by `index` (handling `DONE` overtaking the final token), measures TTFT / total latency / max inter-token gap, and optionally runs `--verify` against a local single-process baseline. |
 
 ---
 
@@ -65,7 +65,7 @@ flowchart LR
 
 ### Binary Wire Protocol
 
-All communication across every process uses [`protocol.py`](protocol.py) — a custom length-prefixed, CRC32-verified binary framing layer over TCP (`TCP_NODELAY = 1`):
+All communication across every process uses [`relayserve/protocol.py`](relayserve/protocol.py) — a custom length-prefixed, CRC32-verified binary framing layer over TCP (`TCP_NODELAY = 1`):
 
 ```text
 +--------+---------+------+------------+--------+--------+----------+--------------+------------+
@@ -158,8 +158,8 @@ sequenceDiagram
 
 All benchmarks were executed on a Windows 10 (64-bit) workstation equipped with an **NVIDIA GeForce RTX 3070 Laptop GPU** (`8192 MiB` / 8 GB VRAM, Driver `621.47`), **PyTorch `2.5.1+cu124`** (`CUDA 12.4`), an **AMD Ryzen 9 5900HS** (8 cores / 16 logical processors), and **15.41 GB RAM**, using `reps = 3` and `max_new = 32` (`errors = 0` across every run).
 
-- **Single-GPU Multi-Process Time-Slicing**: During [`benchmark.py`](benchmark.py) CUDA runs, **4 simultaneous CUDA processes** share the single RTX 3070 Laptop GPU (`1 Reader + 2 Writers`, plus the parent reference `Model` process), peaking at **`3448 MiB`** (~3.37 GiB / 8 GiB) VRAM for `gpt2` (`99%` max GPU utilization) and **`3058 MiB`** for `smollm` (`nvidia-smi` sampled every `0.5 s`).
-- **Why `E2_scalability` & `E3_baseline` Stay on Disjoint CPU Cores**: [`benchmark.py`](benchmark.py) intentionally pins `E2_scalability` and `E3_baseline` onto non-overlapping logical CPU cores (`0–3` for Reader, `4–9` and `10–15` for Writers) so adding a Writer adds isolated compute without hardware sharing. To measure single-GPU contention vs. disaggregation directly, we also evaluated a sequential single-process CUDA baseline and a 1-Writer CUDA cluster (`3` concurrent CUDA processes, peaking at `2913 MiB` VRAM) using the exact same `prompts()`, `Model`, `Cluster`, `run_load()`, and `summarize()` pipeline.
+- **Single-GPU Multi-Process Time-Slicing**: During [`benchmarks/benchmark.py`](benchmarks/benchmark.py) CUDA runs, **4 simultaneous CUDA processes** share the single RTX 3070 Laptop GPU (`1 Reader + 2 Writers`, plus the parent reference `Model` process), peaking at **`3448 MiB`** (~3.37 GiB / 8 GiB) VRAM for `gpt2` (`99%` max GPU utilization) and **`3058 MiB`** for `smollm` (`nvidia-smi` sampled every `0.5 s`).
+- **Why `E2_scalability` & `E3_baseline` Stay on Disjoint CPU Cores**: [`benchmarks/benchmark.py`](benchmarks/benchmark.py) intentionally pins `E2_scalability` and `E3_baseline` onto non-overlapping logical CPU cores (`0–3` for Reader, `4–9` and `10–15` for Writers) so adding a Writer adds isolated compute without hardware sharing. To measure single-GPU contention vs. disaggregation directly, we also evaluated a sequential single-process CUDA baseline and a 1-Writer CUDA cluster (`3` concurrent CUDA processes, peaking at `2913 MiB` VRAM) using the exact same `prompts()`, `Model`, `Cluster`, `run_load()`, and `summarize()` pipeline.
 - **Raw Benchmark Artifacts ([`benchmarks/`](benchmarks/))**: Committed summary datasets for reproducibility — [`results_cuda.csv`](benchmarks/results_cuda.csv), [`cuda_extra.csv`](benchmarks/cuda_extra.csv), [`smollm_cuda_extra.csv`](benchmarks/smollm_cuda_extra.csv), [`results_cpu.csv`](benchmarks/results_cpu.csv), and microbenchmark JSONs ([`model_gpt2_cuda.json`](benchmarks/model_gpt2_cuda.json), [`model_smollm_cuda.json`](benchmarks/model_smollm_cuda.json), [`model_gpt2_cpu.json`](benchmarks/model_gpt2_cpu.json), [`model_smollm_cpu.json`](benchmarks/model_smollm_cpu.json)).
 
 ### 1. Single-GPU CUDA Load, Baseline & 1-Writer vs. 2-Writer Comparison
@@ -270,7 +270,7 @@ Measured on `gpt2` (`128` prompt tokens) with non-overlapping CPU core pinning (
 
 Under 8 concurrent CPU requests, disaggregation + iteration-level scheduling cuts median TTFT **4.2x** (`5.875 s` -> `1.383 s`, max TTFT `13.069 s` -> `2.586 s`) while adding a second isolated Writer lifts throughput from `25.8` to `35.6 tok/s` (**1.71x** the `20.8 tok/s` single-process baseline).
 
-### 5. Per-Model Microbenchmarks (`test_model.py`, CUDA vs. CPU)
+### 5. Per-Model Microbenchmarks (`tests/test_model.py`, CUDA vs. CPU)
 
 Both `gpt2` (`max_ctx = 1024`) and `smollm` (`max_ctx = 8192`) passed all unit, cross-process TCP `BATON`, 20/20 `replay()`, and 20/20 `recompute` checks (`exit = 0`):
 
@@ -298,21 +298,33 @@ Both `gpt2` (`max_ctx = 1024`) and `smollm` (`max_ctx = 8192`) passed all unit, 
 
 ## Project Structure
 
-| File | Description |
+```text
+RelayServe/
+├── relayserve/          # Core disaggregated inference package
+├── benchmarks/          # Benchmark harness, plotter, and committed CSV/JSON results
+├── tests/               # Model, protocol, and multi-process cluster integration tests
+├── scripts/             # Windows PowerShell live demo launcher
+├── pyproject.toml       # Package metadata and dependencies
+└── requirements.txt     # Pinned runtime and plotting dependencies
+```
+
+| Path | Description |
 | :--- | :--- |
-| [`coordinator.py`](coordinator.py) | Control-plane server: worker registry, session state machine, 16-token KV-block scheduler, heartbeat monitor, failover, and epoch fencing. |
-| [`worker.py`](worker.py) | Worker process implementing `--role reader` (prefill + direct baton transfer) and `--role writer` (iteration-level decode, backup store, fault injection). |
-| [`client.py`](client.py) | CLI and `ask()` API for submitting prompts, index-ordered streaming, latency metrics, and `--verify` single-process equivalence checks. |
-| [`model.py`](model.py) | Deterministic PyTorch / Transformers wrapper (`gpt2`, `smollm`), CPU core pinning (`pin()`), KV-cache array serialization, and `replay()`. |
-| [`protocol.py`](protocol.py) | Custom length-prefixed, CRC32-checked binary TCP wire protocol (`Conn`, `pack`, `T`, `ProtocolError`) with built-in self-test. |
-| [`benchmark.py`](benchmark.py) | Multi-process cluster evaluation harness (`Cluster`) running experiments E1–E7 and writing `results/results.csv`. |
-| [`plot.py`](plot.py) | Matplotlib visualization script generating E1, E2/E3, E4, and E5/E6 charts from `results/results.csv`. |
-| [`test_model.py`](test_model.py) | Unit and cross-process TCP verification for KV round-trips, split prefill/decode parity, and random-point `replay()` equivalence. |
-| [`test_cluster.py`](test_cluster.py) | End-to-end multi-process integration suite (`d`, `e`, `load`, `all`) testing placement, admission control, crash/freeze failover, fencing, and reader loss. |
-| [`run_demo.ps1`](run_demo.ps1) | Windows PowerShell live demo launcher opening 4 titled terminal windows (Coordinator, Reader, Writer A, Writer B) and streaming a verified client run. |
-| [`requirements.txt`](requirements.txt) | Pinned runtime and plotting dependencies (`torch==2.5.1`, `transformers==4.46.3`, `numpy==2.5.4`, `psutil==7.2.2`, `matplotlib==3.11.2`). |
+| [`relayserve/__init__.py`](relayserve/__init__.py) | Package marker for `relayserve` (`python -m relayserve.<module>`). |
+| [`relayserve/coordinator.py`](relayserve/coordinator.py) | Control-plane server: worker registry, session state machine, 16-token KV-block scheduler, heartbeat monitor, failover, and epoch fencing. |
+| [`relayserve/worker.py`](relayserve/worker.py) | Worker process implementing `--role reader` (prefill + direct baton transfer) and `--role writer` (iteration-level decode, backup store, fault injection). |
+| [`relayserve/client.py`](relayserve/client.py) | CLI and `ask()` API for submitting prompts, index-ordered streaming, latency metrics, and `--verify` single-process equivalence checks. |
+| [`relayserve/model.py`](relayserve/model.py) | Deterministic PyTorch / Transformers wrapper (`gpt2`, `smollm`), CPU core pinning (`pin()`), KV-cache array serialization, and `replay()`. |
+| [`relayserve/protocol.py`](relayserve/protocol.py) | Custom length-prefixed, CRC32-checked binary TCP wire protocol (`Conn`, `pack`, `T`, `ProtocolError`) with built-in self-test. |
+| [`benchmarks/benchmark.py`](benchmarks/benchmark.py) | Multi-process cluster evaluation harness (`Cluster`) running experiments E1–E7 and writing `results/results.csv`. |
+| [`benchmarks/plot.py`](benchmarks/plot.py) | Matplotlib visualization script generating E1, E2/E3, E4, and E5/E6 charts into `results/` from `results/results.csv`. |
 | [`benchmarks/`](benchmarks/) | Committed raw CSV/JSON summary artifacts from the RTX 3070 Laptop GPU and CPU runs (`results_cuda.csv`, `cuda_extra.csv`, `smollm_cuda_extra.csv`, `results_cpu.csv`, `model_*_{cuda,cpu}.json`). |
-| [`README.md`](README.md) | Project documentation, architecture diagrams, protocol specification, and usage guide. |
+| [`tests/test_model.py`](tests/test_model.py) | Unit and cross-process TCP verification for KV round-trips, split prefill/decode parity, and random-point `replay()` equivalence. |
+| [`tests/test_cluster.py`](tests/test_cluster.py) | End-to-end multi-process integration suite (`d`, `e`, `load`, `all`) testing placement, admission control, crash/freeze failover, fencing, and reader loss. |
+| [`scripts/run_demo.ps1`](scripts/run_demo.ps1) | Windows PowerShell live demo launcher opening 4 titled terminal windows (Coordinator, Reader, Writer A, Writer B) and streaming a verified client run. |
+| [`pyproject.toml`](pyproject.toml) | Python package definition (`relayserve`, `requires-python >= 3.10`, dependencies matching `requirements.txt`). |
+| [`requirements.txt`](requirements.txt) | Pinned runtime and plotting dependencies (`torch==2.5.1`, `transformers==4.46.3`, `numpy==2.5.4`, `psutil==7.2.2`, `matplotlib==3.11.2`). |
+| [`README.md`](README.md) | Project documentation, architecture diagrams, protocol specification, benchmark analysis, and usage guide. |
 | [`LICENSE`](LICENSE) | MIT License text. |
 | [`.gitignore`](.gitignore) | Excludes generated `results/`, `.venv/`, `__pycache__/`, logs, and local scratch files. |
 | [`.gitattributes`](.gitattributes) | Enforces consistent line endings across Python/Markdown (`LF`) and PowerShell (`CRLF`) files. |
@@ -323,7 +335,7 @@ Both `gpt2` (`max_ctx = 1024`) and `smollm` (`max_ctx = 8192`) passed all unit, 
 
 ### Prerequisites
 
-- **Python 3.12** (tested with Python `3.12.5`)
+- **Python 3.12** (tested with Python `3.12.5`; [`pyproject.toml`](pyproject.toml) targets `>=3.10`)
 - **PyTorch 2.5.1** (`2.5.1+cu124` for CUDA 12.4) and **Transformers 4.46.3** (pinned in [`requirements.txt`](requirements.txt) for legacy GPT-2 tuple KV-cache compatibility)
 - **NVIDIA CUDA GPU** (tested on **NVIDIA GeForce RTX 3070 Laptop GPU**, 8 GB VRAM) or **CPU** (runs on both)
 
@@ -333,12 +345,14 @@ Both `gpt2` (`max_ctx = 1024`) and `smollm` (`max_ctx = 8192`) passed all unit, 
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+# Optional editable package install:
+# pip install -e .
 ```
 
-> **Note on Offline Model Loading**: [`run_demo.ps1`](run_demo.ps1), [`benchmark.py`](benchmark.py), and [`test_model.py`](test_model.py) set `HF_HUB_OFFLINE=1` so worker startup never stalls on network checks. Pre-cache the models you plan to run (`gpt2` and/or `HuggingFaceTB/SmolLM2-135M-Instruct`) once with internet access before running offline demos or benchmarks:
+> **Note on Offline Model Loading**: [`scripts/run_demo.ps1`](scripts/run_demo.ps1), [`benchmarks/benchmark.py`](benchmarks/benchmark.py), and [`tests/test_model.py`](tests/test_model.py) set `HF_HUB_OFFLINE=1` so worker startup never stalls on network checks. Pre-cache the models you plan to run (`gpt2` and/or `HuggingFaceTB/SmolLM2-135M-Instruct`) once with internet access before running offline demos or benchmarks:
 >
 > ```powershell
-> python -c "from model import Model; Model('gpt2', 'cpu'); Model('smollm', 'cpu')"
+> python -c "from relayserve.model import Model; Model('gpt2', 'cpu'); Model('smollm', 'cpu')"
 > ```
 
 ---
@@ -347,66 +361,66 @@ pip install -r requirements.txt
 
 ### Automated Live Demo (Windows PowerShell)
 
-[`run_demo.ps1`](run_demo.ps1) launches 4 separate PowerShell windows (`Coordinator`, `Reader`, `Writer A`, `Writer B`), waits 20 seconds for model warm-up and registration, and runs [`client.py`](client.py) with `--max-new 64 --verify`:
+[`scripts/run_demo.ps1`](scripts/run_demo.ps1) launches 4 separate PowerShell windows (`Coordinator`, `Reader`, `Writer A`, `Writer B`), waits 20 seconds for model warm-up and registration, and runs `python -m relayserve.client` with `--max-new 64 --verify`:
 
 ```powershell
 # Default: crash primary writer at token 10 using SmolLM2-135M-Instruct
-.\run_demo.ps1
+.\scripts\run_demo.ps1
 
 # Freeze primary writer for 8s (triggers ~5s heartbeat timeout + epoch fencing on wake-up)
-.\run_demo.ps1 -Mode freeze -Model smollm
+.\scripts\run_demo.ps1 -Mode freeze -Model smollm
 
 # Normal fault-free run on CPU using GPT-2
-.\run_demo.ps1 -Mode none -Model gpt2 -Device cpu
+.\scripts\run_demo.ps1 -Mode none -Model gpt2 -Device cpu
 
 # Custom prompt
-.\run_demo.ps1 -Mode crash -Model smollm -Prompt "Explain KV caches in simple terms."
+.\scripts\run_demo.ps1 -Mode crash -Model smollm -Prompt "Explain KV caches in simple terms."
 ```
 
 <details>
-<summary><strong><code>run_demo.ps1</code> Parameters</strong></summary>
+<summary><strong><code>scripts/run_demo.ps1</code> Parameters</strong></summary>
 
 | Parameter | Values | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `-Mode` | `crash`, `freeze`, `none` | `crash` | Fault-injection mode passed to both Writers at `--fail-at 10`. |
-| `-Model` | `smollm`, `gpt2` | `smollm` | Model alias from `model.MODELS`. |
+| `-Model` | `smollm`, `gpt2` | `smollm` | Model alias from `relayserve.model.MODELS`. |
 | `-Device` | `cuda`, `cpu`, `""` | `""` (auto) | Target compute device; auto-selects CUDA if available. |
-| `-Prompt` | string | `"Explain in simple words why distributed systems need heartbeats and failover."` | Prompt passed to `client.py`. |
+| `-Prompt` | string | `"Explain in simple words why distributed systems need heartbeats and failover."` | Prompt passed to `relayserve.client`. |
 
 </details>
 
 ### Manual Multi-Terminal Cluster
 
-Run each node in a separate terminal (works on Windows, Linux, or macOS):
+Run each node in a separate terminal from the repository root (works on Windows, Linux, or macOS):
 
 ```powershell
 # Terminal 1: Coordinator (control plane on 127.0.0.1:7000)
-python coordinator.py --port 7000 --recovery replicate
+python -m relayserve.coordinator --port 7000 --recovery replicate
 
 # Terminal 2: Reader (prefill node)
-python worker.py --role reader --coord 7000 --model smollm
+python -m relayserve.worker --role reader --coord 7000 --model smollm
 
 # Terminal 3: Writer A (primary decode node with injected crash at token 10)
-python worker.py --role writer --coord 7000 --model smollm --fail-at 10 --fail-mode crash
+python -m relayserve.worker --role writer --coord 7000 --model smollm --fail-at 10 --fail-mode crash
 
 # Terminal 4: Writer B (backup decode node)
-python worker.py --role writer --coord 7000 --model smollm
+python -m relayserve.worker --role writer --coord 7000 --model smollm
 
 # Terminal 5: Client request with single-process equivalence check
-python client.py "Explain in simple words why distributed systems need heartbeats and failover." --max-new 64 --port 7000 --verify --model smollm
+python -m relayserve.client "Explain in simple words why distributed systems need heartbeats and failover." --max-new 64 --port 7000 --verify --model smollm
 ```
 
 <details>
-<summary><strong>Full CLI Reference (<code>coordinator.py</code>, <code>worker.py</code>, <code>client.py</code>)</strong></summary>
+<summary><strong>Full CLI Reference (<code>relayserve.coordinator</code>, <code>relayserve.worker</code>, <code>relayserve.client</code>)</strong></summary>
 
-**`coordinator.py`**
+**`python -m relayserve.coordinator`**
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `--port` | `7000` | Control-plane TCP port (`127.0.0.1`). |
 | `--recovery` | `replicate` | Failover strategy: `replicate` (ship backup baton for `replay`) or `recompute` (no backup, re-read on failure). |
 
-**`worker.py`**
+**`python -m relayserve.worker`**
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
@@ -421,7 +435,7 @@ python client.py "Explain in simple words why distributed systems need heartbeat
 | `--fail-mode` | `crash` | Fault type: `crash` (`os._exit(1)`) or `freeze` (`time.sleep`). |
 | `--freeze-secs` | `8` | Duration in seconds to stall the main loop when `--fail-mode freeze` is used. |
 
-**`client.py`**
+**`python -m relayserve.client`**
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
@@ -438,14 +452,14 @@ python client.py "Explain in simple words why distributed systems need heartbeat
 
 ## Testing
 
-RelayServe includes layered verification covering the wire protocol, deterministic model/KV-cache mechanics, and full multi-process cluster failover:
+RelayServe includes layered verification covering the wire protocol, deterministic model/KV-cache mechanics, and full multi-process cluster failover (run from the repository root):
 
 ### 1. Wire Protocol Self-Test
 
 Verifies frame round-trip, 40 MB blob streaming, 2-thread concurrent socket writes (200 frames without interleaving), and 1-bit CRC32 corruption rejection:
 
 ```powershell
-python protocol.py
+python -m relayserve.protocol
 ```
 
 ### 2. Model & Cross-Process KV-Cache Tests
@@ -454,32 +468,32 @@ Verifies lossless `cache_to_array()` / `bytes_to_cache()` round-trips, split pre
 
 ```powershell
 # Run on GPU (CUDA) or pass --device cpu without a GPU
-python test_model.py --model gpt2 --device cuda
-python test_model.py --model smollm --device cuda
-# CPU example: python test_model.py --model gpt2 --device cpu --threads 3
+python tests/test_model.py --model gpt2 --device cuda
+python tests/test_model.py --model smollm --device cuda
+# CPU example: python tests/test_model.py --model gpt2 --device cpu --threads 3
 ```
 
 ### 3. End-to-End Multi-Process Cluster Tests
 
-Spawns real OS-level Coordinator, Reader, and Writer processes over TCP (`benchmark.Cluster`, starting at port `7100`) using `gpt2` on `cpu`:
+Spawns real OS-level Coordinator, Reader, and Writer processes over TCP (`benchmarks.benchmark.Cluster`, starting at port `7100`) using `gpt2` on `cpu`:
 
 ```powershell
 # Run all phases (d, e, load)
-python test_cluster.py all
+python tests/test_cluster.py all
 
 # Or run individual phases:
-python test_cluster.py d      # Normal path, multi-reader/writer placement, over-long prompt error, 1-block admission control
-python test_cluster.py e      # Crash/freeze failover, epoch fencing, 4 concurrent sessions, recompute mode, reader/all-writer loss
-python test_cluster.py load   # Regression: 8 concurrent ~400-token prompts on pinned CPU cores with zero false DEAD detections
+python tests/test_cluster.py d      # Normal path, multi-reader/writer placement, over-long prompt error, 1-block admission control
+python tests/test_cluster.py e      # Crash/freeze failover, epoch fencing, 4 concurrent sessions, recompute mode, reader/all-writer loss
+python tests/test_cluster.py load   # Regression: 8 concurrent ~400-token prompts on pinned CPU cores with zero false DEAD detections
 ```
 
-> **Note**: `test_cluster.py load` pins workers to logical CPUs `0–3`, `4–9`, and `10–15` (assuming 16+ logical CPUs).
+> **Note**: `tests/test_cluster.py load` pins workers to logical CPUs `0–3`, `4–9`, and `10–15` (assuming 16+ logical CPUs).
 
 ---
 
 ## Benchmarking & Plotting
 
-[`benchmark.py`](benchmark.py) automates multi-process evaluations (E1–E7) and writes per-experiment metrics to `results/results.csv` (plus process logs in `results/logs/`):
+[`benchmarks/benchmark.py`](benchmarks/benchmark.py) automates multi-process evaluations (E1–E7) and writes per-experiment metrics to `results/results.csv` (plus process logs in `results/logs/`):
 
 | Experiment | Configuration | What It Measures |
 | :--- | :--- | :--- |
@@ -490,20 +504,20 @@ python test_cluster.py load   # Regression: 8 concurrent ~400-token prompts on p
 | **E2 (`E2_scalability`)** | 1 vs. 2 Writers on CPU (3 physical cores / 6 logical CPUs each), 4 & 8 clients | Decode throughput scaling when adding Writer nodes. |
 | **E3 (`E3_baseline`)** | Single-process `Model` pinned to 6 logical CPUs (`4–9`), 4 & 8 clients | Sequential single-process baseline for distribution comparison. |
 
-Run the benchmark suite and generate charts:
+Run the benchmark suite and generate charts from the repository root:
 
 ```powershell
 # Run full benchmark suite on CUDA (defaults: --model gpt2 --reps 3 --max-new 32)
-python benchmark.py --model gpt2 --device cuda --reps 3 --max-new 32
+python benchmarks/benchmark.py --model gpt2 --device cuda --reps 3 --max-new 32
 
 # Or run all experiments on CPU:
-python benchmark.py --model gpt2 --device cpu --reps 3 --max-new 32
+python benchmarks/benchmark.py --model gpt2 --device cpu --reps 3 --max-new 32
 
 # Generate PNG charts into results/ (e1_load.png, e2_scalability.png, e4_handoff.png, e5_failover.png)
-python plot.py
+python benchmarks/plot.py
 ```
 
-> **CPU Pinning Note**: On `--device cpu`, [`benchmark.py`](benchmark.py) pins the Reader to logical CPUs `0–3` and the two Writers to `4–9` and `10–15`. Adjust `RC` and `WC` in `benchmark.py` if your CPU exposes fewer than 16 logical threads.
+> **CPU Pinning Note**: On `--device cpu`, [`benchmarks/benchmark.py`](benchmarks/benchmark.py) pins the Reader to logical CPUs `0–3` and the two Writers to `4–9` and `10–15`. Adjust `RC` and `WC` in `benchmarks/benchmark.py` if your CPU exposes fewer than 16 logical threads.
 
 ---
 

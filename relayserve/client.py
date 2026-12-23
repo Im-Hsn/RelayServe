@@ -1,5 +1,5 @@
 """RelayServe client: submit a prompt and print the answer as it streams.
-Usage: python client.py "your prompt" [--max-new 64] [--verify --model gpt2 --device cpu]
+Usage: python -m relayserve.client "your prompt" [--max-new 64] [--verify --model gpt2 --device cpu]
 
 ==================================================================================================================
  START HERE - READING ROADMAP
@@ -46,7 +46,7 @@ whole system, file to file. Read in this order:
 ==================================================================================================================
 """
 import argparse, time
-from protocol import T, connect
+from .protocol import T, connect
 
 def ask(prompt, max_new=64, port=7000, echo=False, timeout=None):
     """[STEP 1] Send one prompt and collect the streamed answer, measuring timings at the client.
@@ -97,7 +97,7 @@ if __name__ == '__main__':
                f"longest gap {r['max_gap']:.2f}s | failovers {r['failovers']}")
     print('\n\n' + summary + (f" | {r['error']}" if r['error'] else ''))
     if a.verify:
-        from model import Model                   # only verification needs torch
+        from .model import Model                  # only verification needs torch
         m = Model(a.model, a.device)
         ref = m.generate(m.encode(a.prompt), a.max_new)
         if ref == r['tokens']:

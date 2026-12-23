@@ -1,5 +1,5 @@
 """RelayServe worker.  --role reader: prefill node.  --role writer: decode node (primary for some sessions, backup for others).
-Usage: python worker.py --role writer [--model smollm] [--device cpu] [--cores 4 5 6] [--fail-at 10 --fail-mode crash]
+Usage: python -m relayserve.worker --role writer [--model smollm] [--device cpu] [--cores 4 5 6] [--fail-at 10 --fail-mode crash]
 
 [STEP 5] - you arrive here from coordinator.py schedule(), which sent ASSIGN to a Reader. The same file is both
 node types; --role picks the behaviour:
@@ -18,8 +18,8 @@ Reading order: __init__ -> run -> handle -> prefill -> (model.py) -> handle(BATO
 resume -> maybe_fail.
 """
 import argparse, os, queue, threading, time
-from protocol import T, Conn, connect, listen, log
-from model import Model, pin
+from .protocol import T, Conn, connect, listen, log
+from .model import Model, pin
 
 HB_INTERVAL = 1      # seconds between heartbeats
 STALL_SECS = 2       # busy without progress this long = hung -> stop heartbeating (detected after STALL + HB_TIMEOUT ~ 5 s)
