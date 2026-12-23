@@ -5,8 +5,9 @@
 **Disaggregated LLM Inference with Direct KV-Cache State Relay & Fault-Tolerant Failover**
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![PyTorch 2.5.1](https://img.shields.io/badge/PyTorch-2.5.1-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![PyTorch 2.5.1+cu124](https://img.shields.io/badge/PyTorch-2.5.1%2Bcu124-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![Transformers 4.46.3](https://img.shields.io/badge/Transformers-4.46.3-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co/docs/transformers/)
+[![CUDA 12.4 | RTX 3070 Laptop](https://img.shields.io/badge/CUDA%2012.4-RTX%203070%20Laptop%20GPU-76B900?logo=nvidia&logoColor=white)](#benchmark-results)
 [![Protocol TCP Binary + CRC32](https://img.shields.io/badge/Protocol-Binary%20TCP%20%2B%20CRC32-0A7EA4)](#binary-wire-protocol)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -151,6 +152,149 @@ sequenceDiagram
 
 ---
 
+## Benchmark Results
+
+### Hardware & Single-GPU Methodology
+
+All benchmarks were executed on a Windows 10 (64-bit) workstation equipped with an **NVIDIA GeForce RTX 3070 Laptop GPU** (`8192 MiB` / 8 GB VRAM, Driver `621.47`), **PyTorch `2.5.1+cu124`** (`CUDA 12.4`), an **AMD Ryzen 9 5900HS** (8 cores / 16 logical processors), and **15.41 GB RAM**, using `reps = 3` and `max_new = 32` (`errors = 0` across every run).
+
+- **Single-GPU Multi-Process Time-Slicing**: During [`benchmark.py`](benchmark.py) CUDA runs, **4 simultaneous CUDA processes** share the single RTX 3070 Laptop GPU (`1 Reader + 2 Writers`, plus the parent reference `Model` process), peaking at **`3448 MiB`** (~3.37 GiB / 8 GiB) VRAM for `gpt2` (`99%` max GPU utilization) and **`3058 MiB`** for `smollm` (`nvidia-smi` sampled every `0.5 s`).
+- **Why `E2_scalability` & `E3_baseline` Stay on Disjoint CPU Cores**: [`benchmark.py`](benchmark.py) intentionally pins `E2_scalability` and `E3_baseline` onto non-overlapping logical CPU cores (`0–3` for Reader, `4–9` and `10–15` for Writers) so adding a Writer adds isolated compute without hardware sharing. To measure single-GPU contention vs. disaggregation directly, we also evaluated a sequential single-process CUDA baseline and a 1-Writer CUDA cluster (`3` concurrent CUDA processes, peaking at `2913 MiB` VRAM) using the exact same `prompts()`, `Model`, `Cluster`, `run_load()`, and `summarize()` pipeline.
+
+### 1. Single-GPU CUDA Load, Baseline & 1-Writer vs. 2-Writer Comparison
+
+```mermaid
+xychart-beta
+    title "GPT-2 CUDA 128-Token TTFT Median (s): Sequential Baseline vs. 2-Writer RelayServe"
+    x-axis ["1 Client", "4 Clients", "8 Clients"]
+    y-axis "TTFT Median (s)" 0 --> 2.3
+    bar [0.022, 0.834, 2.113]
+    bar [0.022, 0.096, 0.204]
+```
+
+*Chart 1: Lower is better — at 8 concurrent clients (`gpt2`, 128 tokens), 2-Writer RelayServe cuts median TTFT **10.4x** (`2.113 s` -> `0.204 s`) by overlapping prefill and iteration-level decode instead of queuing requests sequentially.*
+
+```mermaid
+xychart-beta
+    title "GPT-2 CUDA 128-Token Throughput (tok/s): Baseline vs. 1-Writer vs. 2-Writer"
+    x-axis ["1 Client", "4 Clients", "8 Clients"]
+    y-axis "Throughput (tok/s)" 0 --> 105
+    bar [54.4, 59.2, 57.3]
+    bar [53.2, 44.9, 50.6]
+    bar [49.1, 90.6, 95.2]
+```
+
+*Chart 2: Higher is better — 2-Writer RelayServe reaches **`95.2 tok/s`** at 8 clients (**1.66x** the sequential single-process CUDA baseline of `57.3 tok/s`), even while sharing a single laptop GPU.*
+
+#### `gpt2` on RTX 3070 Laptop GPU (`cuda`, `reps = 3`, `max_new = 32`, `errors = 0`)
+
+| Prompt | Clients | Mode | TTFT Med (s) | TTFT Max (s) | Latency Med (s) | Throughput (tok/s) | Token Gap Med (s) | Handoff Med (s) |
+| :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| 128 tok | 1 | Sequential Baseline (1 GPU proc) | 0.022 | 0.026 | 0.593 | 54.4 | — | — |
+| 128 tok | 1 | RelayServe (1 Writer) | 0.018 | 0.039 | 0.604 | 53.2 | 0.017 | 0.049 |
+| 128 tok | 1 | RelayServe (2 Writers) | 0.022 | 0.038 | 0.618 | 49.1 | 0.017 | 0.047 |
+| 128 tok | 4 | Sequential Baseline (1 GPU proc) | 0.834 | 1.668 | 1.359 | 59.2 | — | — |
+| 128 tok | 4 | RelayServe (1 Writer) | 0.084 | 0.179 | 2.694 | 44.9 | 0.070 | 0.108 |
+| 128 tok | 4 | RelayServe (2 Writers) | 0.096 | 0.202 | 1.324 | **90.6** | 0.035 | 0.086 |
+| 128 tok | 8 | Sequential Baseline (1 GPU proc) | 2.113 | 4.201 | 2.623 | 57.3 | — | — |
+| 128 tok | 8 | RelayServe (1 Writer) | 0.232 | 0.455 | 4.946 | 50.6 | 0.136 | 0.179 |
+| 128 tok | 8 | RelayServe (2 Writers) | **0.204** | 0.422 | 2.538 | **95.2** | 0.071 | 0.142 |
+| 512 tok | 1 | Sequential Baseline (1 GPU proc) | 0.051 | 0.057 | 0.573 | 52.9 | — | — |
+| 512 tok | 1 | RelayServe (1 Writer) | 0.025 | 0.028 | 0.683 | 45.4 | 0.017 | 0.137 |
+| 512 tok | 1 | RelayServe (2 Writers) | 0.028 | 0.029 | 0.787 | 40.6 | 0.017 | 0.221 |
+| 512 tok | 4 | Sequential Baseline (1 GPU proc) | 1.069 | 2.194 | 1.642 | 53.1 | — | — |
+| 512 tok | 4 | RelayServe (1 Writer) | 0.174 | 0.369 | 2.966 | 41.7 | 0.076 | 0.184 |
+| 512 tok | 4 | RelayServe (2 Writers) | 0.228 | 0.471 | 2.055 | **60.5** | 0.035 | 0.643 |
+| 512 tok | 8 | Sequential Baseline (1 GPU proc) | 2.018 | 3.984 | 2.557 | 57.1 | — | — |
+| 512 tok | 8 | RelayServe (1 Writer) | 0.436 | 0.839 | 4.888 | 49.4 | 0.135 | 0.245 |
+| 512 tok | 8 | RelayServe (2 Writers) | **0.543** | 1.091 | 2.777 | **80.7** | 0.057 | 0.217 |
+
+#### `smollm` (`SmolLM2-135M-Instruct`) on RTX 3070 Laptop GPU (`cuda`, 2 Writers, `128` requested / `158` chat-template tokens)
+
+| Clients | TTFT Med (s) | TTFT Max (s) | Latency Med (s) | Throughput (tok/s) | Token Gap Med (s) | Handoff Med (s) |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1 | 0.056 | 0.122 | 1.125 | 16.6 | 0.051 | 0.096 |
+| 4 | 0.200 | 0.369 | 3.184 | 30.2 | 0.101 | 0.140 |
+| 8 | 0.383 | 0.784 | 5.000 | 34.4 | 0.201 | 0.236 |
+
+*(Note: `SmolLM2-135M-Instruct` naturally emits EOS before `max_new = 32`, yielding shorter outputs per request and lower `tok/s` than fixed-32-token `gpt2` runs, while still scaling `16.6 -> 34.4 tok/s` from 1 to 8 concurrent clients.)*
+
+### 2. KV-Cache Baton Handoff & Replication Cost (`E4_handoff` & `E7_replication`, CUDA)
+
+| Experiment | Config | KV Size (MB) | TTFT Med (s) | Latency Med (s) | Throughput (tok/s) | Token Gap Med (s) | Handoff Med (s) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `E4_handoff` (1 client) | `128` tok, localhost (`0 Gbit/s`) | 9.0 | 0.019 | 0.625 | 51.0 | 0.017 | 0.047 |
+| `E4_handoff` (1 client) | `128` tok, simulated `1 Gbit/s` | 9.0 | 0.018 | 0.687 | 45.7 | 0.017 | 0.124 |
+| `E4_handoff` (1 client) | `512` tok, localhost (`0 Gbit/s`) | 36.0 | 0.028 | 0.650 | 48.8 | 0.017 | 0.109 |
+| `E4_handoff` (1 client) | `512` tok, simulated `1 Gbit/s` | 36.0 | 0.028 | 1.054 | 29.2 | 0.018 | 0.418 |
+| `E7_replication` (4 clients, 512 tok) | `replicate`, localhost (`0 Gbit/s`) | 36.0 | 0.206 | 1.402 | 83.0 | 0.035 | 0.163 |
+| `E7_replication` (4 clients, 512 tok) | `recompute`, localhost (`0 Gbit/s`) | 36.0 | 0.151 | 1.363 | 81.9 | 0.035 | 0.149 |
+| `E7_replication` (4 clients, 512 tok) | `replicate`, simulated `1 Gbit/s` | 36.0 | 1.286 | 2.334 | 37.5 | 0.017 | 0.427 |
+| `E7_replication` (4 clients, 512 tok) | `recompute`, simulated `1 Gbit/s` | 36.0 | 0.630 | 1.669 | 57.6 | 0.017 | 0.446 |
+
+### 3. Fault Tolerance & Exactness (`E5_failover`, CUDA)
+
+Every failover experiment across both `gpt2` (12 configs × 3 reps = 36 failovers) and `smollm` (3 configs × 3 reps = 9 failovers) completed with **`errors = 0`** and **`match = 1.0` (100% bit-identical token equivalence with single-process execution)**:
+
+| Model | Prompt | Fault | Recovery Mode | TTFT Med (s) | Latency Med (s) | Recovery Gap Med (s) | Recovery Gap Max (s) | Exact Match |
+| :--- | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| `gpt2` | 128 tok | `crash@5` | `replicate` (`replay`) | 0.025 | 0.957 | 0.336 | 0.392 | **100%** (`1.0`) |
+| `gpt2` | 128 tok | `crash@5` | `recompute` | 0.026 | 0.941 | 0.264 | 0.271 | **100%** (`1.0`) |
+| `gpt2` | 128 tok | `freeze@5` | `replicate` (`replay`) | 0.019 | 5.540 | 4.940 | 5.190 | **100%** (`1.0`) |
+| `gpt2` | 128 tok | `crash@20` | `replicate` (`replay`) | 0.024 | 1.245 | 0.582 | 0.699 | **100%** (`1.0`) |
+| `gpt2` | 128 tok | `crash@20` | `recompute` | 0.019 | 0.832 | **0.253** | 0.255 | **100%** (`1.0`) |
+| `gpt2` | 128 tok | `freeze@20` | `replicate` (`replay`) | 0.020 | 5.460 | 4.879 | 4.970 | **100%** (`1.0`) |
+| `gpt2` | 512 tok | `crash@5` | `replicate` (`replay`) | 0.026 | 1.024 | 0.349 | 0.357 | **100%** (`1.0`) |
+| `gpt2` | 512 tok | `crash@5` | `recompute` | 0.025 | 0.899 | 0.262 | 0.279 | **100%** (`1.0`) |
+| `gpt2` | 512 tok | `freeze@5` | `replicate` (`replay`) | 0.025 | 5.369 | 4.728 | 4.835 | **100%** (`1.0`) |
+| `gpt2` | 512 tok | `crash@20` | `replicate` (`replay`) | 0.026 | 1.288 | 0.627 | 0.636 | **100%** (`1.0`) |
+| `gpt2` | 512 tok | `crash@20` | `recompute` | 0.026 | 1.030 | **0.267** | 0.285 | **100%** (`1.0`) |
+| `gpt2` | 512 tok | `freeze@20` | `replicate` (`replay`) | 0.024 | 5.229 | 4.562 | 5.904 | **100%** (`1.0`) |
+| `smollm` | 128 (`158` enc.) | `crash@5` | `replicate` (`replay`) | 0.066 | 1.540 | 0.555 | 0.785 | **100%** (`1.0`) |
+| `smollm` | 128 (`158` enc.) | `freeze@5` | `replicate` (`replay`) | 0.083 | 5.508 | 4.591 | 5.022 | **100%** (`1.0`) |
+| `smollm` | 128 (`158` enc.) | `crash@5` | `recompute` | 0.081 | 1.271 | 0.324 | 0.326 | **100%** (`1.0`) |
+
+### 4. Disjoint-Resource Scaling (`E2_scalability` vs. `E3_baseline`, Pinned CPU Cores)
+
+Measured on `gpt2` (`128` prompt tokens) with non-overlapping CPU core pinning (Reader on logical CPUs `0–3`, Writers on `4–9` and `10–15`, Baseline on `4–9`):
+
+| Clients | Configuration | TTFT Med (s) | TTFT Max (s) | Latency Med (s) | Throughput (tok/s) | Token Gap Med (s) |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: |
+| 4 | `E3_baseline` (Single process, 6 logical CPUs) | 2.300 | 4.541 | 3.570 | 22.0 | — |
+| 4 | `E2_scalability` (RelayServe, 1 Writer) | 0.637 | 1.044 | 4.849 | 25.4 | 0.144 |
+| 4 | `E2_scalability` (RelayServe, 2 Writers) | 0.685 | 1.175 | 3.265 | **35.6** | 0.088 |
+| 8 | `E3_baseline` (Single process, 6 logical CPUs) | 5.875 | 13.069 | 7.114 | 20.8 | — |
+| 8 | `E2_scalability` (RelayServe, 1 Writer) | 1.182 | 2.168 | 9.535 | 25.8 | 0.266 |
+| 8 | `E2_scalability` (RelayServe, 2 Writers) | **1.383** | 2.586 | 6.567 | **35.6** | 0.159 |
+
+Under 8 concurrent CPU requests, disaggregation + iteration-level scheduling cuts median TTFT **4.2x** (`5.875 s` -> `1.383 s`, max TTFT `13.069 s` -> `2.586 s`) while adding a second isolated Writer lifts throughput from `25.8` to `35.6 tok/s` (**1.71x** the `20.8 tok/s` single-process baseline).
+
+### 5. Per-Model Microbenchmarks (`test_model.py`, CUDA vs. CPU)
+
+Both `gpt2` (`max_ctx = 1024`) and `smollm` (`max_ctx = 8192`) passed all unit, cross-process TCP `BATON`, 20/20 `replay()`, and 20/20 `recompute` checks (`exit = 0`):
+
+| Model | Device | Prompt | KV Size (MB) | Prefill Med (ms) | Decode/Tok Med (ms) | Serialize Med (ms) | Deserialize Med (ms) | Peak RSS / VRAM |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `gpt2` | `cuda` | L128 | 9.0 | 16.93 | 16.90 | 3.45 | 3.68 | `0.98 GB` RSS / `0.63 GB` alloc (`0.74 GB` res.) |
+| `gpt2` | `cuda` | L512 | 36.0 | 33.72 | 16.62 | 12.29 | 15.11 | `0.98 GB` RSS / `0.63 GB` alloc (`0.74 GB` res.) |
+| `gpt2` | `cpu` (3 threads) | L128 | 9.0 | 224.09 | 32.98 | 3.05 | 2.35 | `1.18 GB` RSS |
+| `gpt2` | `cpu` (3 threads) | L512 | 36.0 | 846.11 | 36.55 | 11.07 | 7.31 | `1.18 GB` RSS |
+| `smollm` | `cuda` | L128 | **5.6** | 54.50 | 51.69 | 3.01 | 3.31 | `1.01 GB` RSS / `0.61 GB` alloc (`0.66 GB` res.) |
+| `smollm` | `cuda` | L512 | **22.5** | 54.14 | 50.64 | 8.19 | 9.88 | `1.01 GB` RSS / `0.61 GB` alloc (`0.66 GB` res.) |
+| `smollm` | `cpu` (4 threads) | L128 | **5.6** | 216.18 | 54.34 | 4.86 | 1.85 | `0.91 GB` RSS |
+| `smollm` | `cpu` (4 threads) | L512 | **22.5** | 896.92 | 58.59 | 7.65 | 5.96 | `0.91 GB` RSS |
+
+- **GQA KV-Cache Reduction**: `SmolLM2-135M-Instruct` uses Grouped-Query Attention (`3` KV heads vs. `12` in GPT-2), shrinking KV-cache baton payloads by **37.5%** (`5.6 / 22.5 MB` vs. `9.0 / 36.0 MB`), though its `30` layers (vs. `12` in GPT-2) result in higher per-token eager FP32 decode latency (`~51 ms` vs. `~17 ms` on CUDA).
+
+### Key Engineering Takeaways
+
+1. **Host-Device KV Copy Cost**: `cache_to_array()` and `bytes_to_cache()` stage KV tensors through host memory (`GPU -> NumPy -> TCP -> NumPy -> GPU`), adding `~27.4 ms` combined serialization/deserialization at `512` tokens (`36.0 MB`) on CUDA and making `handoff_med` (`0.109 s` on localhost, `0.418 s` at `1 Gbit/s`) noticeable compared to GPUDirect RDMA/NVLink in multi-GPU clusters.
+2. **Deterministic FP32 Eager-Attention Overhead**: Disabling TF32 and fused attention kernels (`torch.float32`, `attn_implementation='eager'`, `use_deterministic_algorithms(True)`) guarantees **`100%` (`1.0`) bit-identical match** across normal disaggregation and mid-stream failovers, trading raw FP16/FlashAttention speed for verifiable exactness.
+3. **Single-GPU Time-Slicing vs. Multi-GPU Clusters**: Even when `3` active worker processes time-slice a single laptop GPU, disaggregation cuts `gpt2` 128-token 8-client `ttft_med` **10.4x** (`2.113 s -> 0.204 s`) and improves throughput **1.66x** (`57.3 -> 95.2 tok/s`) by pipelining prefill and decode; on dedicated multi-GPU nodes, decode Writers would scale without SM contention.
+4. **When `recompute` Beats `replay`**: On GPU, parallel prefill is compute-cheap (`16.9–33.7 ms`), whereas `Model.replay()` issues `O(k)` sequential 1-token forward calls to keep kernel shapes bit-identical. At `crash@20` (`gpt2`, CUDA), `recompute` recovers **2.3x faster** (`0.253 s` vs. `0.582 s` at L128; `0.267 s` vs. `0.627 s` at L512) and avoids shipping backup batons over constrained links (`57.6` vs. `37.5 tok/s` at `1 Gbit/s` in `E7_replication`). On CPU—where prefill takes `846.11 ms` at L512—`replay` remains faster early in generation before crossing over at higher output lengths.
+
+---
+
 ## Project Structure
 
 | File | Description |
@@ -177,9 +321,9 @@ sequenceDiagram
 
 ### Prerequisites
 
-- **Python 3.12** (recommended; matches the tested environment)
-- **PyTorch 2.5.1** and **Transformers 4.46.3** (pinned in [`requirements.txt`](requirements.txt) for legacy GPT-2 tuple KV-cache compatibility)
-- Optional CUDA GPU (runs cleanly on CPU as well)
+- **Python 3.12** (tested with Python `3.12.5`)
+- **PyTorch 2.5.1** (`2.5.1+cu124` for CUDA 12.4) and **Transformers 4.46.3** (pinned in [`requirements.txt`](requirements.txt) for legacy GPT-2 tuple KV-cache compatibility)
+- **NVIDIA CUDA GPU** (tested on **NVIDIA GeForce RTX 3070 Laptop GPU**, 8 GB VRAM) or **CPU** (runs on both)
 
 ### Install Dependencies
 
@@ -307,8 +451,10 @@ python protocol.py
 Verifies lossless `cache_to_array()` / `bytes_to_cache()` round-trips, split prefill/decode equivalence, cross-process `BATON` decode & resume over TCP, 20-point `replay()` parity, and microbenchmarks (`--device` defaults to `cuda`; pass `--device cpu` if running without a GPU):
 
 ```powershell
-python test_model.py --model gpt2 --device cpu
-# Optional flags: --model smollm --device cuda --threads 3
+# Run on GPU (CUDA) or pass --device cpu without a GPU
+python test_model.py --model gpt2 --device cuda
+python test_model.py --model smollm --device cuda
+# CPU example: python test_model.py --model gpt2 --device cpu --threads 3
 ```
 
 ### 3. End-to-End Multi-Process Cluster Tests
@@ -345,7 +491,10 @@ python test_cluster.py load   # Regression: 8 concurrent ~400-token prompts on p
 Run the benchmark suite and generate charts:
 
 ```powershell
-# Run full benchmark suite (defaults: --model gpt2 --reps 3 --max-new 32)
+# Run full benchmark suite on CUDA (defaults: --model gpt2 --reps 3 --max-new 32)
+python benchmark.py --model gpt2 --device cuda --reps 3 --max-new 32
+
+# Or run all experiments on CPU:
 python benchmark.py --model gpt2 --device cpu --reps 3 --max-new 32
 
 # Generate PNG charts into results/ (e1_load.png, e2_scalability.png, e4_handoff.png, e5_failover.png)
