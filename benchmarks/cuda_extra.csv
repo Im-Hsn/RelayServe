@@ -1,0 +1,13 @@
+exp,model,device,writers,clients,prompt_tokens,n,errors,ttft_med,ttft_max,lat_med,lat_max,tok_per_s,gap_med,handoff_med
+E3_baseline_cuda,gpt2,cuda,0,1,128,3,0,0.022,0.026,0.593,0.607,54.4,0.0,0.0
+E3_baseline_cuda,gpt2,cuda,0,4,128,12,0,0.834,1.668,1.359,2.189,59.2,0.0,0.0
+E3_baseline_cuda,gpt2,cuda,0,8,128,24,0,2.113,4.201,2.623,4.723,57.3,0.0,0.0
+E3_baseline_cuda,gpt2,cuda,0,1,512,3,0,0.051,0.057,0.573,0.681,52.9,0.0,0.0
+E3_baseline_cuda,gpt2,cuda,0,4,512,12,0,1.069,2.194,1.642,2.706,53.1,0.0,0.0
+E3_baseline_cuda,gpt2,cuda,0,8,512,24,0,2.018,3.984,2.557,4.51,57.1,0.0,0.0
+E2_1writer_cuda,gpt2,cuda,1,1,128,3,0,0.018,0.039,0.604,0.623,53.2,0.017,0.049
+E2_1writer_cuda,gpt2,cuda,1,4,128,12,0,0.084,0.179,2.694,3.192,44.9,0.07,0.108
+E2_1writer_cuda,gpt2,cuda,1,8,128,24,0,0.232,0.455,4.946,5.169,50.6,0.136,0.179
+E2_1writer_cuda,gpt2,cuda,1,1,512,3,0,0.025,0.028,0.683,0.738,45.4,0.017,0.137
+E2_1writer_cuda,gpt2,cuda,1,4,512,12,0,0.174,0.369,2.966,3.188,41.7,0.076,0.184
+E2_1writer_cuda,gpt2,cuda,1,8,512,24,0,0.436,0.839,4.888,5.685,49.4,0.135,0.245

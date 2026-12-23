@@ -160,6 +160,7 @@ All benchmarks were executed on a Windows 10 (64-bit) workstation equipped with 
 
 - **Single-GPU Multi-Process Time-Slicing**: During [`benchmark.py`](benchmark.py) CUDA runs, **4 simultaneous CUDA processes** share the single RTX 3070 Laptop GPU (`1 Reader + 2 Writers`, plus the parent reference `Model` process), peaking at **`3448 MiB`** (~3.37 GiB / 8 GiB) VRAM for `gpt2` (`99%` max GPU utilization) and **`3058 MiB`** for `smollm` (`nvidia-smi` sampled every `0.5 s`).
 - **Why `E2_scalability` & `E3_baseline` Stay on Disjoint CPU Cores**: [`benchmark.py`](benchmark.py) intentionally pins `E2_scalability` and `E3_baseline` onto non-overlapping logical CPU cores (`0–3` for Reader, `4–9` and `10–15` for Writers) so adding a Writer adds isolated compute without hardware sharing. To measure single-GPU contention vs. disaggregation directly, we also evaluated a sequential single-process CUDA baseline and a 1-Writer CUDA cluster (`3` concurrent CUDA processes, peaking at `2913 MiB` VRAM) using the exact same `prompts()`, `Model`, `Cluster`, `run_load()`, and `summarize()` pipeline.
+- **Raw Benchmark Artifacts ([`benchmarks/`](benchmarks/))**: Committed summary datasets for reproducibility — [`results_cuda.csv`](benchmarks/results_cuda.csv), [`cuda_extra.csv`](benchmarks/cuda_extra.csv), [`smollm_cuda_extra.csv`](benchmarks/smollm_cuda_extra.csv), [`results_cpu.csv`](benchmarks/results_cpu.csv), and microbenchmark JSONs ([`model_gpt2_cuda.json`](benchmarks/model_gpt2_cuda.json), [`model_smollm_cuda.json`](benchmarks/model_smollm_cuda.json), [`model_gpt2_cpu.json`](benchmarks/model_gpt2_cpu.json), [`model_smollm_cpu.json`](benchmarks/model_smollm_cpu.json)).
 
 ### 1. Single-GPU CUDA Load, Baseline & 1-Writer vs. 2-Writer Comparison
 
@@ -310,6 +311,7 @@ Both `gpt2` (`max_ctx = 1024`) and `smollm` (`max_ctx = 8192`) passed all unit, 
 | [`test_cluster.py`](test_cluster.py) | End-to-end multi-process integration suite (`d`, `e`, `load`, `all`) testing placement, admission control, crash/freeze failover, fencing, and reader loss. |
 | [`run_demo.ps1`](run_demo.ps1) | Windows PowerShell live demo launcher opening 4 titled terminal windows (Coordinator, Reader, Writer A, Writer B) and streaming a verified client run. |
 | [`requirements.txt`](requirements.txt) | Pinned runtime and plotting dependencies (`torch==2.5.1`, `transformers==4.46.3`, `numpy==2.5.4`, `psutil==7.2.2`, `matplotlib==3.11.2`). |
+| [`benchmarks/`](benchmarks/) | Committed raw CSV/JSON summary artifacts from the RTX 3070 Laptop GPU and CPU runs (`results_cuda.csv`, `cuda_extra.csv`, `smollm_cuda_extra.csv`, `results_cpu.csv`, `model_*_{cuda,cpu}.json`). |
 | [`README.md`](README.md) | Project documentation, architecture diagrams, protocol specification, and usage guide. |
 | [`LICENSE`](LICENSE) | MIT License text. |
 | [`.gitignore`](.gitignore) | Excludes generated `results/`, `.venv/`, `__pycache__/`, logs, and local scratch files. |

@@ -1,0 +1,46 @@
+{
+ "model": "gpt2",
+ "device": "cuda",
+ "threads": null,
+ "L128": {
+  "kv_mb": 9.0,
+  "prefill": {
+   "median_ms": 16.93,
+   "p95_ms": 17.02
+  },
+  "decode_per_token": {
+   "median_ms": 16.9,
+   "p95_ms": 34.46
+  },
+  "serialize": {
+   "median_ms": 3.45,
+   "p95_ms": 3.5
+  },
+  "deserialize": {
+   "median_ms": 3.68,
+   "p95_ms": 3.74
+  }
+ },
+ "L512": {
+  "kv_mb": 36.0,
+  "prefill": {
+   "median_ms": 33.72,
+   "p95_ms": 38.78
+  },
+  "decode_per_token": {
+   "median_ms": 16.62,
+   "p95_ms": 24.25
+  },
+  "serialize": {
+   "median_ms": 12.29,
+   "p95_ms": 13.93
+  },
+  "deserialize": {
+   "median_ms": 15.11,
+   "p95_ms": 15.38
+  }
+ },
+ "rss_gb": 0.98,
+ "vram_allocated_peak_gb": 0.63,
+ "vram_reserved_peak_gb": 0.74
+}

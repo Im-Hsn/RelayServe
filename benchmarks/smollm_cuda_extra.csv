@@ -1,0 +1,7 @@
+exp,model,device,writers,clients,prompt_tokens,encoded_tokens,n,errors,ttft_med,ttft_max,lat_med,lat_max,tok_per_s,gap_med,handoff_med,fail,recovery,recovery_med,recovery_max,failovers,match
+E1_load,smollm,cuda,2,1,128,158,3,0,0.056,0.122,1.125,1.125,16.6,0.051,0.096,,,,,,
+E1_load,smollm,cuda,2,4,128,158,12,0,0.2,0.369,3.184,4.141,30.2,0.101,0.14,,,,,,
+E1_load,smollm,cuda,2,8,128,158,24,0,0.383,0.784,5.0,5.992,34.4,0.201,0.236,,,,,,
+E5_failover,smollm,cuda,2,1,128,158,3,0,0.066,0.083,1.54,1.802,11.3,0.052,0.102,crash@5,replicate,0.555,0.785,3,1.0
+E5_failover,smollm,cuda,2,1,128,158,3,0,0.083,0.1,5.508,6.027,3.2,0.052,0.081,freeze@5,replicate,4.591,5.022,3,1.0
+E5_failover,smollm,cuda,2,1,128,158,3,0,0.081,0.096,1.271,1.272,14.2,0.051,0.087,crash@5,recompute,0.324,0.326,3,1.0

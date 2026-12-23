@@ -1,0 +1,46 @@
+{
+ "model": "smollm",
+ "device": "cuda",
+ "threads": null,
+ "L128": {
+  "kv_mb": 5.6,
+  "prefill": {
+   "median_ms": 54.5,
+   "p95_ms": 54.77
+  },
+  "decode_per_token": {
+   "median_ms": 51.69,
+   "p95_ms": 54.42
+  },
+  "serialize": {
+   "median_ms": 3.01,
+   "p95_ms": 3.47
+  },
+  "deserialize": {
+   "median_ms": 3.31,
+   "p95_ms": 3.47
+  }
+ },
+ "L512": {
+  "kv_mb": 22.5,
+  "prefill": {
+   "median_ms": 54.14,
+   "p95_ms": 54.14
+  },
+  "decode_per_token": {
+   "median_ms": 50.64,
+   "p95_ms": 54.31
+  },
+  "serialize": {
+   "median_ms": 8.19,
+   "p95_ms": 9.44
+  },
+  "deserialize": {
+   "median_ms": 9.88,
+   "p95_ms": 10.54
+  }
+ },
+ "rss_gb": 1.01,
+ "vram_allocated_peak_gb": 0.61,
+ "vram_reserved_peak_gb": 0.66
+}

@@ -1,0 +1,44 @@
+{
+ "model": "smollm",
+ "device": "cpu",
+ "threads": 4,
+ "L128": {
+  "kv_mb": 5.6,
+  "prefill": {
+   "median_ms": 216.18,
+   "p95_ms": 230.17
+  },
+  "decode_per_token": {
+   "median_ms": 54.34,
+   "p95_ms": 59.65
+  },
+  "serialize": {
+   "median_ms": 4.86,
+   "p95_ms": 4.86
+  },
+  "deserialize": {
+   "median_ms": 1.85,
+   "p95_ms": 1.97
+  }
+ },
+ "L512": {
+  "kv_mb": 22.5,
+  "prefill": {
+   "median_ms": 896.92,
+   "p95_ms": 899.23
+  },
+  "decode_per_token": {
+   "median_ms": 58.59,
+   "p95_ms": 67.13
+  },
+  "serialize": {
+   "median_ms": 7.65,
+   "p95_ms": 7.65
+  },
+  "deserialize": {
+   "median_ms": 5.96,
+   "p95_ms": 6.5
+  }
+ },
+ "rss_gb": 0.91
+}
