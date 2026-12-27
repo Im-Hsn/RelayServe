@@ -125,7 +125,7 @@ sequenceDiagram
         CO->>CO: Instant worker_lost() -> epoch = 2
     else Silent Freeze (main loop stalls)
         Note over WP: busy and stalled >= STALL_SECS (2s) -> stops HEARTBEAT
-        Note over CO: monitor() detects > HB_TIMEOUT (3.0s) silence (~5s total)
+        Note over CO: monitor() detects > HB_TIMEOUT (3.0s) silence (~4.5-5.5s total)
         CO->>CO: worker_lost(timeout=True) -> epoch = 2
     end
 
@@ -144,7 +144,7 @@ sequenceDiagram
     CO->>C: DONE (n_tokens, failovers=1)
 ```
 
-- **Crash vs. Freeze Detection**: Process crashes close the TCP socket, triggering immediate detection inside `Coordinator.handle()`. To catch frozen workers whose TCP sockets remain open, `Worker.heartbeat()` checks `self.progress` (updated only by the main model loop) and stops sending heartbeats if busy without progress for `STALL_SECS = 2` s; `Coordinator.monitor()` polls every `MONITOR_PERIOD = 0.5` s and declares death after `HB_TIMEOUT = 3.0` s (~5 s total).
+- **Crash vs. Freeze Detection**: Process crashes close the TCP socket, triggering immediate detection inside `Coordinator.handle()`. To catch frozen workers whose TCP sockets remain open, `Worker.heartbeat()` checks `self.progress` (updated only by the main model loop) and stops sending heartbeats if busy without progress for `STALL_SECS = 2` s; `Coordinator.monitor()` polls every `MONITOR_PERIOD = 0.5` s and declares death after `HB_TIMEOUT = 3.0` s (~4.5–5.5 s total, reflecting `STALL_SECS = 2` s + `HB_TIMEOUT = 3.0` s + heartbeat/poll phasing and matching the measured `4.56–4.94` s CUDA recovery medians).
 - **Recovery Modes**:
   - `replay` (default `--recovery replicate`): Backup Writer deserializes its stored prompt KV cache and feeds delivered `tokens[:-1]` one token at a time via `Model.replay()`, preserving exact kernel shapes for bit-identical continuation.
   - `recompute` (`--recovery recompute`, missing backup, or Reader death before primary `BATON_ACK`): Least-loaded live Writer runs one forward pass over `prompt + tokens[:-1]`.
@@ -160,7 +160,7 @@ All benchmarks were executed on a Windows 10 (64-bit) workstation equipped with 
 
 - **Single-GPU Multi-Process Time-Slicing**: During [`benchmarks/benchmark.py`](benchmarks/benchmark.py) CUDA runs, **4 simultaneous CUDA processes** share the single RTX 3070 Laptop GPU (`1 Reader + 2 Writers`, plus the parent reference `Model` process), peaking at **`3448 MiB`** (~3.37 GiB / 8 GiB) VRAM for `gpt2` (`99%` max GPU utilization) and **`3058 MiB`** for `smollm` (`nvidia-smi` sampled every `0.5 s`).
 - **Why `E2_scalability` & `E3_baseline` Stay on Disjoint CPU Cores**: [`benchmarks/benchmark.py`](benchmarks/benchmark.py) intentionally pins `E2_scalability` and `E3_baseline` onto non-overlapping logical CPU cores (`0–3` for Reader, `4–9` and `10–15` for Writers) so adding a Writer adds isolated compute without hardware sharing. To measure single-GPU contention vs. disaggregation directly, we also evaluated a sequential single-process CUDA baseline and a 1-Writer CUDA cluster (`3` concurrent CUDA processes, peaking at `2913 MiB` VRAM) using the exact same `prompts()`, `Model`, `Cluster`, `run_load()`, and `summarize()` pipeline.
-- **Raw Benchmark Artifacts ([`benchmarks/`](benchmarks/))**: Committed summary datasets for reproducibility — [`results_cuda.csv`](benchmarks/results_cuda.csv), [`cuda_extra.csv`](benchmarks/cuda_extra.csv), [`smollm_cuda_extra.csv`](benchmarks/smollm_cuda_extra.csv), [`results_cpu.csv`](benchmarks/results_cpu.csv), and microbenchmark JSONs ([`model_gpt2_cuda.json`](benchmarks/model_gpt2_cuda.json), [`model_smollm_cuda.json`](benchmarks/model_smollm_cuda.json), [`model_gpt2_cpu.json`](benchmarks/model_gpt2_cpu.json), [`model_smollm_cpu.json`](benchmarks/model_smollm_cpu.json)).
+- **Raw Benchmark Artifacts ([`benchmarks/`](benchmarks/))**: Committed summary datasets for reproducibility — [`results_cuda.csv`](benchmarks/results_cuda.csv), [`cuda_extra.csv`](benchmarks/cuda_extra.csv), [`smollm_cuda_extra.csv`](benchmarks/smollm_cuda_extra.csv), [`results_cpu.csv`](benchmarks/results_cpu.csv) (an earlier Oct 2026 full-CPU run where 8-client `E2/E3` yielded `25.8` vs. `18.0 tok/s`, `3.6x` TTFT, `+43%`; Section 4 below uses the fresh Dec 2026 `E2_scalability`/`E3_baseline` rows inside `results_cuda.csv`: `35.6` vs. `20.8 tok/s`, `4.2x` TTFT, `1.71x`), and microbenchmark JSONs ([`model_gpt2_cuda.json`](benchmarks/model_gpt2_cuda.json), [`model_smollm_cuda.json`](benchmarks/model_smollm_cuda.json), [`model_gpt2_cpu.json`](benchmarks/model_gpt2_cpu.json), [`model_smollm_cpu.json`](benchmarks/model_smollm_cpu.json)).
 
 ### 1. Single-GPU CUDA Load, Baseline & 1-Writer vs. 2-Writer Comparison
 
@@ -173,7 +173,7 @@ xychart-beta
     bar [0.022, 0.096, 0.204]
 ```
 
-*Chart 1: Lower is better — at 8 concurrent clients (`gpt2`, 128 tokens), 2-Writer RelayServe cuts median TTFT **10.4x** (`2.113 s` -> `0.204 s`) by overlapping prefill and iteration-level decode instead of queuing requests sequentially.*
+*Chart 1 (bars left -> right: Sequential Baseline, 2-Writer RelayServe): Lower is better — at 8 concurrent clients (`gpt2`, 128 tokens), 2-Writer RelayServe cuts median TTFT **10.4x** (`2.113 s` -> `0.204 s`) by overlapping prefill and iteration-level decode instead of queuing requests sequentially.*
 
 ```mermaid
 xychart-beta
@@ -185,7 +185,7 @@ xychart-beta
     bar [49.1, 90.6, 95.2]
 ```
 
-*Chart 2: Higher is better — 2-Writer RelayServe reaches **`95.2 tok/s`** at 8 clients (**1.66x** the sequential single-process CUDA baseline of `57.3 tok/s`), even while sharing a single laptop GPU.*
+*Chart 2 (bars left -> right: Baseline, 1-Writer, 2-Writer): Higher is better — 2-Writer RelayServe reaches **`95.2 tok/s`** at 8 clients (**1.66x** the sequential single-process CUDA baseline of `57.3 tok/s`), even while sharing a single laptop GPU.*
 
 #### `gpt2` on RTX 3070 Laptop GPU (`cuda`, `reps = 3`, `max_new = 32`, `errors = 0`)
 
@@ -209,6 +209,8 @@ xychart-beta
 | 512 tok | 8 | Sequential Baseline (1 GPU proc) | 2.018 | 3.984 | 2.557 | 57.1 | — | — |
 | 512 tok | 8 | RelayServe (1 Writer) | 0.436 | 0.839 | 4.888 | 49.4 | 0.135 | 0.245 |
 | 512 tok | 8 | RelayServe (2 Writers) | **0.543** | 1.091 | 2.777 | **80.7** | 0.057 | 0.217 |
+
+*(Note on single-GPU WDDM variance: with `reps = 3` sharing one GPU, `E1_load` `512` tok / `4` clients shows `handoff_med = 0.643 s` vs. `0.163 s` under the identical `4`-client / `512`-tok `replicate` config in `E7_replication`.)*
 
 #### `smollm` (`SmolLM2-135M-Instruct`) on RTX 3070 Laptop GPU (`cuda`, 2 Writers, `128` requested / `158` chat-template tokens)
 
@@ -285,14 +287,14 @@ Both `gpt2` (`max_ctx = 1024`) and `smollm` (`max_ctx = 8192`) passed all unit, 
 | `smollm` | `cpu` (4 threads) | L128 | **5.6** | 216.18 | 54.34 | 4.86 | 1.85 | `0.91 GB` RSS |
 | `smollm` | `cpu` (4 threads) | L512 | **22.5** | 896.92 | 58.59 | 7.65 | 5.96 | `0.91 GB` RSS |
 
-- **GQA KV-Cache Reduction**: `SmolLM2-135M-Instruct` uses Grouped-Query Attention (`3` KV heads vs. `12` in GPT-2), shrinking KV-cache baton payloads by **37.5%** (`5.6 / 22.5 MB` vs. `9.0 / 36.0 MB`), though its `30` layers (vs. `12` in GPT-2) result in higher per-token eager FP32 decode latency (`~51 ms` vs. `~17 ms` on CUDA).
+- **GQA KV-Cache Reduction**: `SmolLM2-135M-Instruct` uses Grouped-Query Attention (`3` KV heads vs. `12` in GPT-2), shrinking KV-cache baton payloads by **37.8%** at L128 (`5.6` vs. `9.0 MB` rounded) and **37.5%** at L512 (`22.5` vs. `36.0 MB`), though its `30` layers (vs. `12` in GPT-2) result in higher per-token eager FP32 decode latency (`~51 ms` vs. `~17 ms` on CUDA).
 
 ### Key Engineering Takeaways
 
 1. **Host-Device KV Copy Cost**: `cache_to_array()` and `bytes_to_cache()` stage KV tensors through host memory (`GPU -> NumPy -> TCP -> NumPy -> GPU`), adding `~27.4 ms` combined serialization/deserialization at `512` tokens (`36.0 MB`) on CUDA and making `handoff_med` (`0.109 s` on localhost, `0.418 s` at `1 Gbit/s`) noticeable compared to GPUDirect RDMA/NVLink in multi-GPU clusters.
 2. **Deterministic FP32 Eager-Attention Overhead**: Disabling TF32 and fused attention kernels (`torch.float32`, `attn_implementation='eager'`, `use_deterministic_algorithms(True)`) guarantees **`100%` (`1.0`) bit-identical match** across normal disaggregation and mid-stream failovers, trading raw FP16/FlashAttention speed for verifiable exactness.
-3. **Single-GPU Time-Slicing vs. Multi-GPU Clusters**: Even when `3` active worker processes time-slice a single laptop GPU, disaggregation cuts `gpt2` 128-token 8-client `ttft_med` **10.4x** (`2.113 s -> 0.204 s`) and improves throughput **1.66x** (`57.3 -> 95.2 tok/s`) by pipelining prefill and decode; on dedicated multi-GPU nodes, decode Writers would scale without SM contention.
-4. **When `recompute` Beats `replay`**: On GPU, parallel prefill is compute-cheap (`16.9–33.7 ms`), whereas `Model.replay()` issues `O(k)` sequential 1-token forward calls to keep kernel shapes bit-identical. At `crash@20` (`gpt2`, CUDA), `recompute` recovers **2.3x faster** (`0.253 s` vs. `0.582 s` at L128; `0.267 s` vs. `0.627 s` at L512) and avoids shipping backup batons over constrained links (`57.6` vs. `37.5 tok/s` at `1 Gbit/s` in `E7_replication`). On CPU—where prefill takes `846.11 ms` at L512—`replay` remains faster early in generation before crossing over at higher output lengths.
+3. **Single-GPU Time-Slicing vs. Multi-GPU Clusters**: Even when `3` active worker processes (`4` CUDA processes total including the parent reference model) time-slice a single laptop GPU, disaggregation cuts `gpt2` 128-token 8-client `ttft_med` **10.4x** (`2.113 s -> 0.204 s`) and improves throughput **1.66x** (`57.3 -> 95.2 tok/s`) by pipelining prefill and decode; on dedicated multi-GPU nodes, decode Writers would scale without SM contention.
+4. **When `recompute` Beats `replay`**: On GPU, parallel prefill is compute-cheap (`16.9–33.7 ms`), whereas `Model.replay()` issues `O(k)` sequential 1-token forward calls to keep kernel shapes bit-identical. At `crash@20` (`gpt2`, CUDA), `recompute` recovers **2.3x faster** (`0.253 s` vs. `0.582 s` at L128; `0.267 s` vs. `0.627 s` at L512) and avoids shipping backup batons over constrained links (`57.6` vs. `37.5 tok/s` at `1 Gbit/s` in `E7_replication`). On CPU—where prefill takes `846.11 ms` at L512 ([`benchmarks/results_cpu.csv`](benchmarks/results_cpu.csv))—`replay` remains faster early in generation (`crash@5`: `0.475 s` `replicate` vs. `1.062 s` `recompute`) before crossing over at higher output lengths (`crash@20`: `1.357 s` vs. `1.100 s`).
 
 ---
 
@@ -319,7 +321,7 @@ RelayServe/
 | [`benchmarks/benchmark.py`](benchmarks/benchmark.py) | Multi-process cluster evaluation harness (`Cluster`) running experiments E1–E7 and writing `results/results.csv`. |
 | [`benchmarks/plot.py`](benchmarks/plot.py) | Matplotlib visualization script generating E1, E2/E3, E4, and E5/E6 charts into `results/` from `results/results.csv`. |
 | [`benchmarks/`](benchmarks/) | Committed raw CSV/JSON summary artifacts from the RTX 3070 Laptop GPU and CPU runs (`results_cuda.csv`, `cuda_extra.csv`, `smollm_cuda_extra.csv`, `results_cpu.csv`, `model_*_{cuda,cpu}.json`). |
-| [`tests/test_model.py`](tests/test_model.py) | Unit and cross-process TCP verification for KV round-trips, split prefill/decode parity, and random-point `replay()` equivalence. |
+| [`tests/test_model.py`](tests/test_model.py) | Unit and cross-process TCP verification for KV round-trips, split prefill/decode parity, and random-point `replay()` and recompute equivalence. |
 | [`tests/test_cluster.py`](tests/test_cluster.py) | End-to-end multi-process integration suite (`d`, `e`, `load`, `all`) testing placement, admission control, crash/freeze failover, fencing, and reader loss. |
 | [`scripts/run_demo.ps1`](scripts/run_demo.ps1) | Windows PowerShell live demo launcher opening 4 titled terminal windows (Coordinator, Reader, Writer A, Writer B) and streaming a verified client run. |
 | [`pyproject.toml`](pyproject.toml) | Python package definition (`relayserve`, `requires-python >= 3.10`, dependencies matching `requirements.txt`). |
